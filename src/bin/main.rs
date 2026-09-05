@@ -90,7 +90,269 @@ Content-Type: text/html; charset=utf-8
 Cache-Control: no-store
 Connection: close
 
-<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP32-C6 STM32 Programmer</title><style>body{font-family:system-ui,sans-serif;margin:0;display:grid;min-height:100vh;place-items:center;background:#101820;color:#f5f7fa}.panel{width:min(92vw,460px);padding:28px;border:1px solid #324456;background:#172330}h1{font-size:23px;margin:0 0 14px}.meta{color:#b8c4d0;margin:0 0 20px}.row{display:grid;gap:12px}input,button{font:inherit}input{padding:12px;background:#101820;border:1px solid #496174;color:#f5f7fa}button{padding:15px;border:0;border-radius:6px;background:#f4c542;color:#101820;font-weight:800}.status{margin-top:16px;color:#b8c4d0;min-height:1.4em}</style></head><body><main class=panel><h1>STM32G474 firmware</h1><p class=meta>Flash raw .bin to 0x08000000 through STM USART1 PA10/PA9 bootloader.</p><div class=row><input id=f type=file accept=".bin,application/octet-stream"><button id=b>Flash STM32</button></div><div id=s class=status></div></main><script>const f=document.getElementById('f'),b=document.getElementById('b'),s=document.getElementById('s');b.onclick=async()=>{if(!f.files.length){s.textContent='Choose a .bin file';return}b.disabled=true;s.textContent='Uploading...';try{const r=await fetch('/flash',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f.files[0]});document.documentElement.innerHTML=await r.text()}catch(e){s.textContent='Upload failed'}b.disabled=false}</script></body></html>"#;
+<!doctype html>
+<html>
+<head>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>ESP32-C6 STM32 Programmer</title>
+
+<style>
+body{
+    font-family:system-ui,sans-serif;
+    margin:0;
+    display:grid;
+    min-height:100vh;
+    place-items:center;
+    background:#101820;
+    color:#f5f7fa
+}
+
+.panel{
+    width:min(92vw,460px);
+    padding:28px;
+    border:1px solid #324456;
+    background:#172330
+}
+
+h1{
+    font-size:23px;
+    margin:0 0 14px
+}
+
+.meta{
+    color:#b8c4d0;
+    margin:0 0 20px
+}
+
+.row{
+    display:grid;
+    gap:12px
+}
+
+input,button{
+    font:inherit
+}
+
+input{
+    padding:12px;
+    background:#101820;
+    border:1px solid #496174;
+    color:#f5f7fa
+}
+
+button{
+    padding:15px;
+    border:0;
+    border-radius:6px;
+    background:#f4c542;
+    color:#101820;
+    font-weight:800;
+    cursor:pointer
+}
+
+button:disabled{
+    opacity:.5;
+    cursor:not-allowed
+}
+
+.progress{
+    display:none;
+    margin-top:20px
+}
+
+.progress-info{
+    display:flex;
+    justify-content:space-between;
+    margin-bottom:7px;
+    color:#b8c4d0;
+    font-size:14px
+}
+
+.bar{
+    width:100%;
+    height:16px;
+    background:#101820;
+    border:1px solid #496174;
+    border-radius:8px;
+    overflow:hidden
+}
+
+.bar-fill{
+    width:0%;
+    height:100%;
+    background:#f4c542
+}
+
+.status{
+    margin-top:12px;
+    color:#b8c4d0;
+    min-height:1.4em
+}
+</style>
+</head>
+
+<body>
+<main class=panel>
+
+<h1>STM32G474 firmware</h1>
+
+<p class=meta>
+Flash raw .bin to 0x08000000 through STM USART1 PA10/PA9 bootloader.
+</p>
+
+<div class=row>
+<input id=f type=file accept=".bin,application/octet-stream">
+<button id=b>Flash STM32</button>
+</div>
+
+<div id=p class=progress>
+
+<div class=progress-info>
+<span id=bytes>0 / 0 bytes</span>
+<span id=percent>0%</span>
+</div>
+
+<div class=bar>
+<div id=fill class=bar-fill></div>
+</div>
+
+</div>
+
+<div id=s class=status></div>
+
+</main>
+
+<script>
+const f=document.getElementById('f');
+const b=document.getElementById('b');
+const s=document.getElementById('s');
+const p=document.getElementById('p');
+const fill=document.getElementById('fill');
+const percent=document.getElementById('percent');
+const bytes=document.getElementById('bytes');
+
+let shown=0;
+let target=0;
+let animating=false;
+
+function animateProgress(){
+    if(!animating)return;
+
+    const diff=target-shown;
+
+    if(Math.abs(diff)>0.02){
+        shown+=diff*0.08;
+
+        fill.style.width=shown+'%';
+        percent.textContent=Math.floor(shown)+'%';
+    }else{
+        shown=target;
+
+        fill.style.width=shown+'%';
+        percent.textContent=Math.floor(shown)+'%';
+    }
+
+    requestAnimationFrame(animateProgress);
+}
+
+b.onclick=()=>{
+
+    if(!f.files.length){
+        s.textContent='Choose a .bin file';
+        return;
+    }
+
+    const file=f.files[0];
+
+    b.disabled=true;
+    f.disabled=true;
+
+    p.style.display='block';
+
+    shown=0;
+    target=0;
+    animating=true;
+
+    fill.style.width='0%';
+    percent.textContent='0%';
+
+    bytes.textContent='0 / '+file.size+' bytes';
+    s.textContent='Uploading firmware...';
+
+    requestAnimationFrame(animateProgress);
+
+    const x=new XMLHttpRequest();
+
+    x.open('POST','/flash');
+
+    x.setRequestHeader(
+        'Content-Type',
+        'application/octet-stream'
+    );
+
+    x.upload.onprogress=e=>{
+
+        if(!e.lengthComputable)return;
+
+        target=Math.min(
+            99,
+            e.loaded*100/e.total
+        );
+
+        bytes.textContent=
+            e.loaded+' / '+e.total+' bytes';
+
+        s.textContent='Programming STM32...';
+    };
+
+    x.onload=()=>{
+
+        if(x.status>=200&&x.status<300){
+
+            target=100;
+
+            setTimeout(()=>{
+                shown=100;
+                fill.style.width='100%';
+                percent.textContent='100%';
+                bytes.textContent=file.size+' / '+file.size+' bytes';
+
+                animating=false;
+
+                s.textContent='STM Programmed';
+                b.disabled=false;
+                f.disabled=false;
+
+            },300);
+
+        }else{
+
+            animating=false;
+
+            s.textContent='Programming failed';
+
+            b.disabled=false;
+            f.disabled=false;
+        }
+    };
+
+    x.onerror=()=>{
+
+        animating=false;
+
+        s.textContent='Upload failed';
+
+        b.disabled=false;
+        f.disabled=false;
+    };
+
+    x.send(file);
+};
+</script>
+
+</body>
+</html>"#;
+
 
 const HTTP_FLASH_OK: &[u8] = br#"HTTP/1.0 200 OK
 Content-Type: text/html; charset=utf-8
@@ -422,12 +684,17 @@ fn main() -> ! {
         Level::High,
         OutputConfig::default().with_drive_mode(DriveMode::OpenDrain),
     );
+    // let mut stm_boot0 = Output::new(
+    //     peripherals.GPIO2,
+    //     Level::Low,
+    //     OutputConfig::default()
+    //         .with_drive_mode(DriveMode::OpenDrain)
+    //         .with_pull(Pull::Down),
+    // );
     let mut stm_boot0 = Output::new(
         peripherals.GPIO2,
         Level::Low,
-        OutputConfig::default()
-            .with_drive_mode(DriveMode::OpenDrain)
-            .with_pull(Pull::Down),
+        OutputConfig::default(),
     );
     wait_millis(50);
     let mut stm_uart = Uart::new(
@@ -1802,15 +2069,18 @@ fn feed_upload(
                 };
             }
 
-            if let Err(error) = stm_enter_bootloader(stm_uart) {
+            if let Err(error) =
+                stm_enter_bootloader(stm_uart, stm_nrst, stm_boot0)
+            {
                 warn!("STM32 bootloader entry failed: {:?}", error);
+
                 stm_reset_to_application(stm_nrst, stm_boot0);
+
                 return UploadFeedResult {
                     consumed,
                     response: Some(HttpResponse::FlashError),
                 };
             }
-
             if let Err(error) = stm_mass_erase(stm_uart) {
                 warn!("STM32 flash erase failed: {:?}", error);
                 stm_reset_to_application(stm_nrst, stm_boot0);
@@ -2046,9 +2316,39 @@ fn validate_firmware_vector(vector: &[u8]) -> Result<(), FlashError> {
 fn align_up(value: usize, alignment: usize) -> usize {
     (value + alignment - 1) & !(alignment - 1)
 }
-fn stm_enter_bootloader(uart: &mut Uart<'_, Blocking>) -> Result<(), FlashError> {
-    info!("Requesting STM32 application to jump to system bootloader");
-    stm_request_bootloader_from_application(uart)
+fn stm_enter_bootloader(
+    uart: &mut Uart<'_, Blocking>,
+    nrst: &mut Output<'_>,
+    boot0: &mut Output<'_>,
+) -> Result<(), FlashError> {
+    info!("Entering STM32 ROM bootloader using BOOT0 + NRST");
+
+    // UART для STM ROM bootloader: 8E1
+    stm_set_uart_bootloader_mode(uart)?;
+    uart_drain(uart);
+
+    // BOOT0 = HIGH
+    boot0.set_high();
+    wait_millis(50);
+
+    // Reset STM32
+    nrst.set_low();
+    wait_millis(100);
+
+    // Release reset while BOOT0 remains HIGH
+    nrst.set_high();
+
+    // Дать ROM bootloader время стартовать
+    wait_millis(200);
+
+    // После захвата BOOT0 можно вернуть LOW
+    boot0.set_low();
+
+    uart_drain(uart);
+
+    info!("Synchronizing STM32 ROM bootloader");
+
+    stm_sync_bootloader(uart)
 }
 fn stm_request_bootloader_from_application(
     uart: &mut Uart<'_, Blocking>,
