@@ -15,7 +15,7 @@ use defmt::{info, warn};
 use esp_backtrace as _;
 use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
-use esp_hal::gpio::{DriveMode, Level, Output, OutputConfig, Pull};
+use esp_hal::gpio::{DriveMode, Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::time::{Duration, Instant};
 use esp_hal::timer::timg::TimerGroup;
@@ -78,8 +78,8 @@ const STM_FLASH_SIZE: usize = 512 * 1024;
 const STM_RAM_BASE: u32 = 0x2000_0000;
 const STM_RAM_SIZE: u32 = 128 * 1024;
 const STM_WRITE_CHUNK: usize = 256;
-const STM_BOOTLOADER_MAGIC: &[u8] = b"ESPBOOT!";
-const STM_BOOTLOADER_APP_ACK: u8 = 0xA5;
+// const STM_BOOTLOADER_MAGIC: &[u8] = b"ESPBOOT!";
+// const STM_BOOTLOADER_APP_ACK: u8 = 0xA5;
 const HTTP_HEADER_CAPACITY: usize = 1024;
 const HTTP_RX_CHUNK: usize = 512;
 const ACK_TIMEOUT_MS: u64 = 1_000;
@@ -2321,67 +2321,63 @@ fn stm_enter_bootloader(
     nrst: &mut Output<'_>,
     boot0: &mut Output<'_>,
 ) -> Result<(), FlashError> {
-    info!("Entering STM32 ROM bootloader using BOOT0 + NRST");
-
-    // UART для STM ROM bootloader: 8E1
     stm_set_uart_bootloader_mode(uart)?;
     uart_drain(uart);
 
-    // BOOT0 = HIGH
+    // Выбрать System Memory
     boot0.set_high();
+    wait_millis(20);
+
+    // Reset
+    nrst.set_low();
     wait_millis(50);
 
-    // Reset STM32
-    nrst.set_low();
-    wait_millis(100);
-
-    // Release reset while BOOT0 remains HIGH
+    // Для open-drain HIGH означает "отпустить"
     nrst.set_high();
 
-    // Дать ROM bootloader время стартовать
-    wait_millis(200);
+    // BOOT0 должен оставаться HIGH во время выборки boot mode
+    wait_millis(100);
 
-    // После захвата BOOT0 можно вернуть LOW
+    // После старта ROM bootloader BOOT0 уже не нужен
     boot0.set_low();
 
+    wait_millis(50);
     uart_drain(uart);
-
-    info!("Synchronizing STM32 ROM bootloader");
 
     stm_sync_bootloader(uart)
 }
-fn stm_request_bootloader_from_application(
-    uart: &mut Uart<'_, Blocking>,
-) -> Result<(), FlashError> {
-    stm_set_uart_bootloader_mode(uart)?;
-    uart_drain(uart);
+// fn stm_request_bootloader_from_application(
+//     uart: &mut Uart<'_, Blocking>,
+// ) -> Result<(), FlashError> {
+//     stm_set_uart_bootloader_mode(uart)?;
+//     uart_drain(uart);
 
-    let mut acknowledged = false;
-    for _ in 0..5 {
-        uart_write_all(uart, STM_BOOTLOADER_MAGIC)?;
-        let mut byte = [0u8; 1];
-        match uart_read_exact_timeout(uart, &mut byte, 500) {
-            Ok(()) if byte[0] == STM_BOOTLOADER_APP_ACK => {
-                acknowledged = true;
-                break;
-            }
-            Ok(()) => return Err(FlashError::UnexpectedReply),
-            Err(FlashError::Timeout) => wait_millis(50),
-            Err(error) => return Err(error),
-        }
-    }
+//     let mut acknowledged = false;
+//     for _ in 0..5 {
+//         uart_write_all(uart, STM_BOOTLOADER_MAGIC)?;
+//         let mut byte = [0u8; 1];
+//         match uart_read_exact_timeout(uart, &mut byte, 500) {
+//             Ok(()) if byte[0] == STM_BOOTLOADER_APP_ACK => {
+//                 acknowledged = true;
+//                 break;
+//             }
+//             Ok(()) => return Err(FlashError::UnexpectedReply),
+//             Err(FlashError::Timeout) => wait_millis(50),
+//             Err(error) => return Err(error),
+//         }
+//     }
 
-    if !acknowledged {
-        return Err(FlashError::Timeout);
-    }
+//     if !acknowledged {
+//         return Err(FlashError::Timeout);
+//     }
 
-    info!("STM32 application acknowledged bootloader request");
-    wait_millis(700);
-    stm_set_uart_bootloader_mode(uart)?;
-    wait_millis(20);
-    uart_drain(uart);
-    stm_sync_bootloader(uart)
-}
+//     info!("STM32 application acknowledged bootloader request");
+//     wait_millis(700);
+//     stm_set_uart_bootloader_mode(uart)?;
+//     wait_millis(20);
+//     uart_drain(uart);
+//     stm_sync_bootloader(uart)
+// }
 fn stm_set_uart_bootloader_mode(uart: &mut Uart<'_, Blocking>) -> Result<(), FlashError> {
     uart.apply_config(
         &UartConfig::default()
@@ -2390,22 +2386,23 @@ fn stm_set_uart_bootloader_mode(uart: &mut Uart<'_, Blocking>) -> Result<(), Fla
     )
     .map_err(|_| FlashError::Uart)
 }
-fn stm_reset_to_application(nrst: &mut Output<'_>, boot0: &mut Output<'_>) {
-    // Самое важное: перед reset принудительно выбрать boot from user Flash
+fn stm_reset_to_application(
+    nrst: &mut Output<'_>,
+    boot0: &mut Output<'_>,
+) {
+    // Сначала гарантированно выбрать Flash
     boot0.set_low();
+    wait_millis(20);
+
+    // Reset
+    nrst.set_low();
     wait_millis(50);
 
-    // NRST open-drain:
-    // LOW  = reset active
-    // HIGH = release / high-Z для open-drain
-    nrst.set_low();
-    wait_millis(150);
-
+    // Release reset
     nrst.set_high();
-    wait_millis(1_000);
 
-    // Оставляем BOOT0 низким и после reset
-    boot0.set_low();
+    // BOOT0 остаётся LOW навсегда
+    wait_millis(200);
 }
 fn stm_mass_erase(uart: &mut Uart<'_, Blocking>) -> Result<(), FlashError> {
     info!("Erasing STM32 flash");
